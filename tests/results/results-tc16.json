@@ -1,5 +1,5 @@
 {
-  "run": "2026-11-10 05:32:47",
+  "run": "2026-11-27 12:11:00",
   "base": "http://localhost:3000",
   "results": [
     {
@@ -7,7 +7,7 @@
       "requirement": "NFR-03",
       "description": "Transfer while the inference service is stopped",
       "expected": "Transfer completes; marked unscored",
-      "actual": "HTTP 200; unscored; fraud score null; response in 98 ms",
+      "actual": "HTTP 200; unscored; fraud score null; response in 18 ms",
       "status": "Pass"
     }
   ]

@@ -1,5 +1,5 @@
 {
-  "run": "2026-11-10 06:37:05",
+  "run": "2026-11-27 12:09:55",
   "base": "http://localhost:3000",
   "results": [
     {
@@ -47,7 +47,7 @@
       "requirement": "FR-03",
       "description": "Deposit a positive amount",
       "expected": "Balance increases; transaction recorded",
-      "actual": "HTTP 200; balance 0.00 to 5000.00; transaction #28 recorded",
+      "actual": "HTTP 200; balance 0.00 to 5000.00; transaction #684 recorded",
       "status": "Pass"
     },
     {
@@ -71,7 +71,7 @@
       "requirement": "FR-05",
       "description": "Transfer between two users",
       "expected": "Both balances update atomically; one transaction row",
-      "actual": "HTTP 200; sender 5000.00 to 4800.00; recipient 0.00 to 200.00; one row #29",
+      "actual": "HTTP 200; sender 5000.00 to 4800.00; recipient 0.00 to 200.00; one row #685",
       "status": "Pass"
     },
     {
@@ -103,7 +103,7 @@
       "requirement": "FR-07",
       "description": "Transfer that drains the sender balance",
       "expected": "Scored at or above the threshold; pending alert created",
-      "actual": "HTTP 200; fraud score 0.751667; alert #8 pending; transfer completed: true",
+      "actual": "HTTP 200; fraud score 0.751667; alert #44 pending; transfer completed: true",
       "status": "Pass"
     },
     {
@@ -111,7 +111,7 @@
       "requirement": "FR-08",
       "description": "Administrator confirms and dismisses alerts",
       "expected": "Status set to confirmed_fraud or cleared with reviewer and time",
-      "actual": "Confirm HTTP 200, dismiss HTTP 200; #8 confirmed_fraud, #9 cleared; reviewer and time recorded: true; second review refused: HTTP 409",
+      "actual": "Confirm HTTP 200, dismiss HTTP 200; #44 confirmed_fraud, #45 cleared; reviewer and time recorded: true; second review refused: HTTP 409",
       "status": "Pass"
     },
     {
@@ -143,7 +143,7 @@
       "requirement": "FR-09",
       "description": "Withdraw from a goal before its unlock date",
       "expected": "HTTP 409; wallet and goal unchanged",
-      "actual": "HTTP 409 \"This goal is locked until 10 Dec 2026\"; wallet unchanged: true; goal still holds 500",
+      "actual": "HTTP 409 \"This goal is locked until 27 Dec 2026\"; wallet unchanged: true; goal still holds 500",
       "status": "Pass"
     },
     {
@@ -167,7 +167,7 @@
       "requirement": "FR-10",
       "description": "Take a loan within the limit, then apply again",
       "expected": "Wallet credited; amount due includes 7.5% fee; second application refused",
-      "actual": "HTTP 201; wallet 1500.00 to 1900.00; due 430 by 2026-12-10; second application HTTP 409",
+      "actual": "HTTP 201; wallet 1500.00 to 1900.00; due 430 by 2026-12-27; second application HTTP 409",
       "status": "Pass"
     },
     {
@@ -208,6 +208,30 @@
       "description": "Request money, pay it, and decline another",
       "expected": "Request paid through a scored transfer; mismatched or reused transfer refused; decline recorded",
       "actual": "Create HTTP 201; wrong amount HTTP 400; paid HTTP 200 (transfer scored); reused transfer HTTP 400; decline HTTP 200; statuses paid, declined",
+      "status": "Pass"
+    },
+    {
+      "id": "TC-27",
+      "requirement": "FR-13",
+      "description": "Retrain the model from review decisions",
+      "expected": "Candidate trained on PaySim plus every decided alert and compared with the current model on the same test set; current model unchanged",
+      "actual": "HTTP 201; candidate rf-20261127-120952-6rev from 6 reviewed decisions (2 fraud, 4 legitimate); on the same 8295 test records F1 current 0.982, candidate 0.988; current model still rf-20261117-125446-0live",
+      "status": "Pass"
+    },
+    {
+      "id": "TC-28",
+      "requirement": "FR-13",
+      "description": "Promote the candidate, then roll back",
+      "expected": "After promotion new transfers are scored by the candidate version; rollback restores the previous model",
+      "actual": "Promote HTTP 200; next transfer scored by rf-20261127-120952-6rev; rollback HTTP 200 to rf-20261117-125446-0live; next transfer scored by rf-20261117-125446-0live",
+      "status": "Pass"
+    },
+    {
+      "id": "TC-29",
+      "requirement": "FR-13",
+      "description": "Discard a candidate; non-administrator refused",
+      "expected": "Discarded candidate removed with the current model unchanged; a user without the administrator role receives HTTP 403",
+      "actual": "User view HTTP 403, retrain HTTP 403; discard HTTP 200; candidate none; current model rf-20261117-125446-0live",
       "status": "Pass"
     }
   ]

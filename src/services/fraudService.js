@@ -133,14 +133,18 @@ async function scoreAndRecordTransaction(
 
         await connection.beginTransaction();
 
-        // Save the actual model score.
+        // Save the actual model score, and which model version gave it,
+        // so a score can always be traced to the model that produced it.
         const [updateResult] = await connection.execute(
             `UPDATE transactions
              SET fraud_score = ?,
-                 scoring_status = 'scored'
+                 scoring_status = 'scored',
+                 metadata = JSON_SET(COALESCE(metadata, JSON_OBJECT()),
+                                     '$.model_version', ?)
              WHERE id = ?`,
             [
                 result.fraud_score,
+                result.model_version || 'unknown',
                 transactionId,
             ]
         );
@@ -160,6 +164,7 @@ async function scoreAndRecordTransaction(
         if (result.flagged) {
             const notes = [
                 `Model: ${result.model || 'unknown'}`,
+                `Version: ${result.model_version || 'unknown'}`,
                 `Threshold: ${result.threshold ?? 'unknown'}`,
                 `Score is probability: ${
                     result.score_is_probability ?? 'unknown'

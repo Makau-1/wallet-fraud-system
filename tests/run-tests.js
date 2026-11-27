@@ -8,7 +8,7 @@
 //   3. The scoring service is running:    (from ml) python -m uvicorn ml.app:app --port 8000
 //
 // Run from the project root:
-//   node tests/run-tests.js            runs TC-01 to TC-15
+//   node tests/run-tests.js            runs TC-01 to TC-15 and TC-17 to TC-29
 //   node tests/run-tests.js --tc16     runs TC-16 only (stop the scoring service first)
 //   node tests/run-tests.js --cleanup  deletes all test accounts before a demo
 
@@ -294,6 +294,7 @@ async function mainSuite() {
         expected: 'Transfer completes; marked unscored', actual: 'Run separately: stop the scoring service, then node tests/run-tests.js --tc16', status: 'Not run' });
 
     await servicesSuite({ alice, mlUp });
+    await retrainingSuite({ alice, admin, mlUp });
 }
 
 // ---------- money services: savings, loans, payments, requests ----------
@@ -446,6 +447,77 @@ async function servicesSuite({ alice, mlUp }) {
             const scoredOk = mlUp ? tx.scoring_status === 'scored' : true;
             return { pass: req1.status === 201 && mismatch.status === 400 && paid.status === 200 && reuse.status === 400 && declined.status === 200 && s1 === 'paid' && s2 === 'declined' && scoredOk,
                 actual: `Create HTTP ${req1.status}; wrong amount HTTP ${mismatch.status}; paid HTTP ${paid.status} (transfer ${tx.scoring_status}); reused transfer HTTP ${reuse.status}; decline HTTP ${declined.status}; statuses ${s1}, ${s2}` };
+        });
+}
+
+// ---------- retraining from review decisions (FR-13) ----------
+async function versionOf(id) {
+    const [rows] = await db.execute(
+        "SELECT JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.model_version')) AS v FROM transactions WHERE id = ?",
+        [id || 0]);
+    return rows.length ? rows[0].v : null;
+}
+
+async function retrainingSuite({ alice, admin, mlUp }) {
+    // A sender and recipient of their own, so these cases do not depend on
+    // balances left by the earlier cases.
+    const sender = client();
+    const S = email('erin'), R = email('frank');
+    await sender('POST', '/api/auth/register', { name: 'Erin Test', email: S, password: PASSWORD });
+    await client()('POST', '/api/auth/register', { name: 'Frank Test', email: R, password: PASSWORD });
+    await sender('POST', '/api/auth/login', { email: S, password: PASSWORD });
+    await sender('POST', '/api/wallet/deposit', { amount: 5000 });
+    const notRunning = { pass: false, actual: 'The scoring service is not running; start it and re-run' };
+    let original = null;
+    let candidateVersion = null;
+
+    await record('TC-27', 'FR-13', 'Retrain the model from review decisions',
+        'Candidate trained on PaySim plus every decided alert and compared with the current model on the same test set; current model unchanged',
+        async () => {
+            if (!mlUp) return notRunning;
+            const before = await admin('GET', '/api/admin/model');
+            original = before.data.current.version;
+            const r = await admin('POST', '/api/admin/model/retrain', {});
+            const after = await admin('GET', '/api/admin/model');
+            const cand = r.data.candidate || {};
+            const t = cand.training || {};
+            const test = (cand.comparison || {}).paysim_test || {};
+            candidateVersion = cand.version;
+            const used = (t.reviewed_fraud || 0) + (t.reviewed_legitimate || 0);
+            const expected = before.data.reviewed.fraud + before.data.reviewed.legitimate;
+            return { pass: r.status === 201 && Boolean(cand.version) && used === expected && used >= 2
+                    && Boolean(test.current) && Boolean(test.candidate) && test.current.records === test.candidate.records
+                    && after.data.current.version === original,
+                actual: `HTTP ${r.status}; candidate ${cand.version} from ${used} reviewed decisions (${t.reviewed_fraud} fraud, ${t.reviewed_legitimate} legitimate); `
+                    + `on the same ${test.current ? test.current.records : '?'} test records F1 current ${test.current && test.current.f1}, candidate ${test.candidate && test.candidate.f1}; `
+                    + `current model still ${after.data.current.version}` };
+        });
+
+    await record('TC-28', 'FR-13', 'Promote the candidate, then roll back',
+        'After promotion new transfers are scored by the candidate version; rollback restores the previous model',
+        async () => {
+            if (!mlUp || !candidateVersion) return notRunning;
+            const promote = await admin('POST', '/api/admin/model/promote', {});
+            const t1 = await sender('POST', '/api/wallet/transfer', { recipientEmail: R, amount: 100 });
+            const v1 = await versionOf(t1.data.transactionId);
+            const back = await admin('POST', '/api/admin/model/rollback', {});
+            const t2 = await sender('POST', '/api/wallet/transfer', { recipientEmail: R, amount: 100 });
+            const v2 = await versionOf(t2.data.transactionId);
+            return { pass: promote.status === 200 && v1 === candidateVersion && back.status === 200 && back.data.current === original && v2 === original,
+                actual: `Promote HTTP ${promote.status}; next transfer scored by ${v1}; rollback HTTP ${back.status} to ${back.data.current}; next transfer scored by ${v2}` };
+        });
+
+    await record('TC-29', 'FR-13', 'Discard a candidate; non-administrator refused',
+        'Discarded candidate removed with the current model unchanged; a user without the administrator role receives HTTP 403',
+        async () => {
+            const view = await alice('GET', '/api/admin/model');
+            const retrain = await alice('POST', '/api/admin/model/retrain', {});
+            if (!mlUp) return notRunning;
+            await admin('POST', '/api/admin/model/retrain', {});
+            const discard = await admin('DELETE', '/api/admin/model/candidate');
+            const after = await admin('GET', '/api/admin/model');
+            return { pass: view.status === 403 && retrain.status === 403 && discard.status === 200 && after.data.candidate === null && after.data.current.version === original,
+                actual: `User view HTTP ${view.status}, retrain HTTP ${retrain.status}; discard HTTP ${discard.status}; candidate ${after.data.candidate === null ? 'none' : 'still present'}; current model ${after.data.current.version}` };
         });
 }
 

@@ -26,7 +26,7 @@
         <div class="page-head">
             <span class="mono">Fraud operations</span>
             <h1 style="margin-top:10px">Fraud review</h1>
-            <p>Transfers and withdrawals the model scored at or above the alert threshold. The money has already moved; your decision records whether the transaction was fraud.</p>
+            <p>Transfers and withdrawals the model scored at or above the alert threshold. The money has already moved; your decision records whether the transaction was fraud, and becomes a labelled example for retraining the model.</p>
         </div>
 
         <div class="stats">
@@ -40,10 +40,33 @@
             <button type="button" role="tab" aria-selected="true" data-status="pending">Waiting for review <span class="count" id="count-pending">0</span></button>
             <button type="button" role="tab" aria-selected="false" data-status="confirmed_fraud">Confirmed fraud <span class="count" id="count-confirmed_fraud">0</span></button>
             <button type="button" role="tab" aria-selected="false" data-status="cleared">Dismissed <span class="count" id="count-cleared">0</span></button>
+            <button type="button" role="tab" aria-selected="false" data-view="model">Model</button>
         </div>
 
         <p id="adminMessage" class="message" role="status" aria-live="polite"></p>
         <ul id="alertList" class="alerts" aria-live="polite"></ul>
+
+        <section id="modelPanel" class="model-panel" aria-live="polite" hidden>
+            <p class="hint">Your decisions on alerts are labelled examples. Retraining builds a candidate model from the PaySim training data plus these decisions and tests it on the same held-out data as the current model. The candidate scores nothing until you promote it, and the previous model is kept so it can be restored.</p>
+            <div class="model-grid">
+                <section class="console" aria-labelledby="currentModelHeading">
+                    <div class="console-head"><span class="mono" id="currentModelHeading"><span class="dot ok"></span>Current model</span><span class="mono" id="currentVersion">Loading</span></div>
+                    <ul class="console-rows" id="currentRows"></ul>
+                    <div class="model-actions">
+                        <button type="button" id="retrainButton">Retrain from review decisions</button>
+                        <button type="button" id="rollbackButton" class="quiet" hidden>Roll back to previous model</button>
+                    </div>
+                </section>
+                <section class="console" aria-labelledby="candidateHeading">
+                    <div class="console-head"><span class="mono" id="candidateHeading"><span class="dot idle" id="candidateDot"></span>Candidate model</span><span class="mono" id="candidateVersion">None</span></div>
+                    <div id="candidateBody"><p class="hint">No candidate. Retrain to create one.</p></div>
+                </section>
+            </div>
+            <section class="console model-history" aria-labelledby="historyHeading">
+                <div class="console-head"><span class="mono" id="historyHeading">Model history</span></div>
+                <ul class="console-rows" id="historyRows"></ul>
+            </section>
+        </section>
     </main>
     <script src="app.js"></script>
 </body>

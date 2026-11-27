@@ -4,7 +4,7 @@ A simulated web-based digital wallet with real-time, Random Forest-based fraud d
 
 **Problem.** Large payment platforms score transactions with machine learning, but those capabilities are proprietary, while smaller and educational wallets rely on fixed rules or have no fraud detection. SecureWallet shows, in a form that can be inspected and reproduced, how a machine learning model can be built into a wallet's transaction pipeline, from the moment a transaction is made to the decision of a human reviewer.
 
-**What it does.** Users deposit, withdraw and send money, send money to a bank, pay bills and shops, buy airtime, save in locked savings goals, borrow and repay loans, and request money from each other. Every transfer, withdrawal and bank transfer is scored by the model as it is made. Transactions scoring 0.50 or above are raised as alerts for an administrator to confirm as fraud or dismiss. Flagged transactions are not blocked.
+**What it does.** Users deposit, withdraw and send money, send money to a bank, pay bills and shops, buy airtime, save in locked savings goals, borrow and repay loans, and request money from each other. Every transfer, withdrawal and bank transfer is scored by the model as it is made. Transactions scoring 0.50 or above are raised as alerts for an administrator to confirm as fraud or dismiss. Flagged transactions are not blocked. Each decision becomes a labelled example: from the Model tab of the fraud review page the administrator retrains the model on PaySim plus these decisions, compares the retrained candidate with the current model on the same test data, and promotes it, discards it or rolls back to the previous model.
 
 No real money moves. The model is trained on PaySim, a synthetic mobile money dataset.
 
@@ -123,7 +123,7 @@ Signing in with that account opens the fraud review page.
 With both services running, from the project root:
 
 ```
-node tests/run-tests.js            # TC-01 to TC-15 and TC-17 to TC-26
+node tests/run-tests.js            # TC-01 to TC-15 and TC-17 to TC-29
 ```
 
 Stop the scoring service, then:
@@ -144,7 +144,7 @@ Results are written to `tests/results/`. The test runner creates its own account
 node tests/run-tests.js --cleanup
 ```
 
-The committed results in `tests/results/` are from the run reported in Chapter 5 of the project report (10 November 2026): 26 of 26 test cases passed and the feature check found 0 mismatches in 200 records.
+The committed results in `tests/results/` are from the run reported in Chapter 5 of the project report: 29 of 29 test cases passed and the feature check found 0 mismatches in 200 records. TC-27 to TC-29 retrain, promote, roll back and discard models; they leave the original model in place when they finish.
 
 ## API
 
@@ -163,16 +163,24 @@ The committed results in `tests/results/` are from the run reported in Chapter 5
 | GET, POST | `/api/requests`, `/api/requests/:id/pay`, `/decline`, `/cancel` | User |
 | GET | `/api/admin/fraud-alerts?status=pending` | Administrator |
 | PATCH | `/api/admin/fraud-alerts/:id/status` | Administrator |
+| GET | `/api/admin/model` | Administrator |
+| POST | `/api/admin/model/retrain`, `/api/admin/model/promote`, `/api/admin/model/rollback` | Administrator |
+| DELETE | `/api/admin/model/candidate` | Administrator |
 
 ## Model
 
 Random Forest (200 trees, maximum depth 12, balanced class weights) on seven features: amount, the sender's and recipient's balances before and after the transaction, the encoded transaction type, and an engineered `balance_discrepancy`. On a test set at about 1% fraud it achieved precision 0.965, recall 1.000 and F1 0.982, and outperformed two Isolation Forest baselines. Results were measured on simulated data; performance on real wallet traffic has not been measured. See `ml/model_comparison.ipynb` and `ml/ml/model_selection_decision.txt`.
 
+### Retraining from review decisions
+
+Every alert an administrator confirms is a fraud example and every alert dismissed is a legitimate one. Retraining (`ml/ml/retraining.py`) trains a candidate Random Forest with the same parameters, seed and PaySim training split as the notebook, plus these reviewed transactions, each weighted 20 times because they are few. The candidate and the current model are both evaluated on the notebook's test set at about 1% fraud and, when there are at least 5 decisions of each kind, on 30% of the decisions held back from training. The candidate scores nothing until an administrator promotes it. The replaced model is archived in `ml/model_archive/` so it can be restored, every change is recorded in `ml/model_history.json`, and every scored transaction records the model version that scored it. The model files, archive and history are not committed.
+
 ## Branches and versions
 
-- `master`: released version, tagged `v1.0` for submission.
+- Tags: `v1.0` marks the first release; `v1.1` adds retraining from review decisions.
+- `master`: released version.
 - `develop`: integration branch.
-- `feature/auth-module`, `feature/wallet-core`: module branches, merged into `develop`.
+- `feature/auth-module`, `feature/wallet-core`, `feature/model-retraining`: module branches, merged into `develop`.
 - Tags `sprint-1-complete` and `sprint-2-complete` mark sprint milestones.
 
 ## Access and licence

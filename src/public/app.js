@@ -1453,13 +1453,226 @@ if (document.body.dataset.page === 'admin') {
         }
     }
 
+    // ---------- Model retraining (FR-13) ----------
+    const modelPanel = document.getElementById('modelPanel');
+    const retrainButton = document.getElementById('retrainButton');
+    const rollbackButton = document.getElementById('rollbackButton');
+
+    const ACTIONS = {
+        retrained: 'Candidate trained',
+        promoted: 'Promoted to current model',
+        'rolled back': 'Restored by rollback',
+        discarded: 'Candidate discarded',
+    };
+
+    function shortDate(value) {
+        return value ? formatDate(value) : 'From the model comparison notebook';
+    }
+
+    function pct(value) {
+        return value === null || value === undefined ? 'n/a' : Number(value).toFixed(3);
+    }
+
+    // One comparison table: the current model against the candidate on
+    // the same records, with the better value of each measure marked.
+    function compareTable(title, pair) {
+        const table = el('table', 'compare');
+        table.appendChild(el('caption', null, title));
+        const head = el('thead');
+        const hr = el('tr');
+        ['Measure', 'Current', 'Candidate'].forEach(h => hr.appendChild(el('th', null, h)));
+        head.appendChild(hr);
+        table.appendChild(head);
+        const body = el('tbody');
+        const rows = [
+            ['Precision', 'precision', true],
+            ['Recall', 'recall', true],
+            ['F1-score', 'f1', true],
+            ['PR-AUC', 'pr_auc', true],
+            ['False alarms', 'fp', false],
+            ['Missed fraud', 'fn', false],
+        ];
+        rows.forEach(([label, key, higherIsBetter]) => {
+            const a = pair.current ? pair.current[key] : null;
+            const b = pair.candidate ? pair.candidate[key] : null;
+            const tr = el('tr');
+            tr.appendChild(el('td', null, label));
+            const fmt = v => (key === 'fp' || key === 'fn') ? (v === null || v === undefined ? 'n/a' : String(v)) : pct(v);
+            tr.appendChild(el('td', null, fmt(a)));
+            const cell = el('td', null, fmt(b));
+            if (a !== null && b !== null && a !== undefined && b !== undefined && a !== b) {
+                cell.className = (higherIsBetter ? b > a : b < a) ? 'better' : 'worse';
+            }
+            tr.appendChild(cell);
+            body.appendChild(tr);
+        });
+        table.appendChild(body);
+        return table;
+    }
+
+    // Two clicks for actions that change which model scores transactions.
+    function confirmTwice(button, label, run) {
+        let timer = null;
+        button.addEventListener('click', async () => {
+            if (button.dataset.sure !== 'yes') {
+                button.dataset.sure = 'yes';
+                button.textContent = 'Click again to confirm';
+                clearTimeout(timer);
+                timer = setTimeout(() => { button.dataset.sure = ''; button.textContent = label; }, 4000);
+                return;
+            }
+            clearTimeout(timer);
+            button.dataset.sure = '';
+            button.disabled = true;
+            try {
+                await run();
+            } finally {
+                button.disabled = false;
+                button.textContent = label;
+            }
+        });
+    }
+
+    function renderModel(data) {
+        const current = data.current || {};
+        const reviewed = data.reviewed || { fraud: 0, legitimate: 0, skipped: 0 };
+        document.getElementById('currentVersion').textContent = current.version || 'Unknown';
+
+        const rows = document.getElementById('currentRows');
+        rows.replaceChildren();
+        const add = (label, value) => {
+            const li = el('li');
+            li.append(el('span', null, label), el('span', 'mono', value));
+            rows.appendChild(li);
+        };
+        add('Trained', shortDate(current.trained_at));
+        add('Alert threshold', String(current.threshold ?? 0.5));
+        add('Reviewed decisions available',
+            `${reviewed.fraud} fraud, ${reviewed.legitimate} legitimate`);
+        rollbackButton.hidden = !(data.archive && data.archive.length);
+
+        const candidate = data.candidate;
+        const body = document.getElementById('candidateBody');
+        document.getElementById('candidateVersion').textContent = candidate ? candidate.version : 'None';
+        document.getElementById('candidateDot').className = 'dot ' + (candidate ? 'warn' : 'idle');
+        if (!candidate) {
+            body.replaceChildren(el('p', 'hint', 'No candidate. Retrain to create one.'));
+        } else {
+            const t = candidate.training || {};
+            const c = candidate.comparison || {};
+            const frag = document.createDocumentFragment();
+            frag.appendChild(el('p', 'hint',
+                `Trained ${formatDate(candidate.trained_at)} on ${Number(t.paysim_records || 0).toLocaleString('en-US')} PaySim records plus ` +
+                `${t.reviewed_used_for_training || 0} reviewed transactions, each weighted ${t.live_weight || 20} times.`));
+            if (c.paysim_test) {
+                frag.appendChild(compareTable(
+                    `PaySim test set at about 1% fraud (${c.paysim_test.current ? c.paysim_test.current.records.toLocaleString('en-US') : 0} transactions)`,
+                    c.paysim_test));
+            }
+            if (c.reviewed_holdout) {
+                frag.appendChild(compareTable(
+                    `${t.reviewed_held_back} review decisions held back from training`, c.reviewed_holdout));
+            } else {
+                frag.appendChild(el('p', 'candidate-note',
+                    'With fewer than 5 fraud and 5 legitimate decisions, none are held back, so the models are compared on the PaySim test set only.'));
+            }
+            const actions = el('div', 'model-actions');
+            const promote = el('button', null, 'Promote candidate');
+            const discard = el('button', 'quiet', 'Discard');
+            promote.type = 'button';
+            discard.type = 'button';
+            confirmTwice(promote, 'Promote candidate', async () => {
+                try {
+                    const r = await api('/api/admin/model/promote', { method: 'POST' });
+                    setMessage(adminMessage, r.message, 'success');
+                } catch (error) {
+                    setMessage(adminMessage, error.message, 'error');
+                }
+                await loadModel();
+            });
+            discard.addEventListener('click', async () => {
+                discard.disabled = true;
+                try {
+                    const r = await api('/api/admin/model/candidate', { method: 'DELETE' });
+                    setMessage(adminMessage, r.message, 'success');
+                } catch (error) {
+                    setMessage(adminMessage, error.message, 'error');
+                }
+                await loadModel();
+            });
+            actions.append(promote, discard);
+            frag.appendChild(actions);
+            frag.appendChild(el('p', 'candidate-note', 'Promoting makes the candidate score every new transfer, withdrawal and bank transfer. Each score records the model version that produced it.'));
+            body.replaceChildren(frag);
+        }
+
+        const history = document.getElementById('historyRows');
+        if (!data.history || !data.history.length) {
+            history.replaceChildren(el('li', 'hint', 'No model changes yet.'));
+        } else {
+            history.replaceChildren(...data.history.slice(0, 10).map(h => {
+                const li = el('li');
+                li.append(el('span', 'when', formatDate(h.at)),
+                    el('span', null, `${ACTIONS[h.action] || h.action}: ${h.version} by ${h.by}`));
+                return li;
+            }));
+        }
+    }
+
+    async function loadModel() {
+        try {
+            renderModel(await api('/api/admin/model'));
+        } catch (error) {
+            if (error.status === 401 || error.status === 403) {
+                window.location.href = 'login.html';
+                return;
+            }
+            document.getElementById('currentVersion').textContent = 'Unavailable';
+            setMessage(adminMessage, `${error.message}. Start the scoring service to retrain the model.`, 'error');
+        }
+    }
+
+    retrainButton.addEventListener('click', async () => {
+        const replacing = document.getElementById('candidateVersion').textContent !== 'None';
+        if (replacing && !window.confirm('Retraining replaces the current candidate. Continue?')) return;
+        retrainButton.disabled = true;
+        retrainButton.textContent = 'Retraining, this takes a few seconds';
+        try {
+            const r = await api('/api/admin/model/retrain', { method: 'POST' });
+            setMessage(adminMessage, r.message, 'success');
+        } catch (error) {
+            setMessage(adminMessage, error.message, 'error');
+        } finally {
+            retrainButton.disabled = false;
+            retrainButton.textContent = 'Retrain from review decisions';
+            await loadModel();
+        }
+    });
+
+    confirmTwice(rollbackButton, 'Roll back to previous model', async () => {
+        try {
+            const r = await api('/api/admin/model/rollback', { method: 'POST' });
+            setMessage(adminMessage, r.message, 'success');
+        } catch (error) {
+            setMessage(adminMessage, error.message, 'error');
+        }
+        await loadModel();
+    });
+
     document.querySelectorAll('.tabs button').forEach(button => {
         button.addEventListener('click', () => {
-            status = button.dataset.status;
             document.querySelectorAll('.tabs button').forEach(b => {
                 b.setAttribute('aria-selected', String(b === button));
             });
             setMessage(adminMessage, '');
+            const showModel = button.dataset.view === 'model';
+            modelPanel.hidden = !showModel;
+            list.hidden = showModel;
+            if (showModel) {
+                loadModel();
+                return;
+            }
+            status = button.dataset.status;
             load();
         });
     });
